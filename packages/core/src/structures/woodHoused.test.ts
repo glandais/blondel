@@ -49,8 +49,15 @@ function housed(p: Project, params: Record<string, unknown> = {}): { m: Model; r
 const blocking = (m: Model) =>
   m.compliance.results.filter((r) => r.status === "violation" && r.severity === "bloquant");
 
-/** Marches dont le contour (débord compris) a une arête posée sur la face du limon. */
-function carriedTreads(s: HousedStringer, treads: readonly Tread[]): number[] {
+/**
+ * Marches dont le contour (débord compris) a une arête posée sur la face du limon, de longueur
+ * supérieure à `minContact` (mm).
+ */
+function carriedTreads(
+  s: HousedStringer,
+  treads: readonly Tread[],
+  minContact: number = 1e-5,
+): number[] {
   const { face, development } = s;
   const a = V.addScaled(face.a, face.dir, development.uLo);
   const len = development.uHi - development.uLo;
@@ -63,7 +70,7 @@ function carriedTreads(s: HousedStringer, treads: readonly Tread[]): number[] {
     .filter((t) =>
       t.outline.some((p, i) => {
         const q = t.outline[(i + 1) % t.outline.length]!;
-        return V.distance(p, q) > 1e-5 && on(p) && on(q) && on(V.lerp(p, q, 0.5));
+        return V.distance(p, q) > minContact && on(p) && on(q) && on(V.lerp(p, q, 0.5));
       }),
     )
     .map((t) => t.number);
@@ -455,6 +462,68 @@ describe("wood-housed — palier sous le nez d'arrivée", () => {
 });
 
 describe("wood-housed — propriétés des développés", () => {
+  it("contre-exemple fast-check (seed 1561555776) : balancé qui touche le mur sur 0,43 mm de l'angle, non porté", () => {
+    const project = withStructure(
+      parseProjectText(
+        JSON.stringify({
+          schemaVersion: 2,
+          name: "Sans titre",
+          rulesVersion: 1,
+          site: {
+            floorToFloor: 2203,
+            lowerFinish: 0,
+            upperFinish: 0,
+            upperSlabThickness: 200,
+            walls: [],
+          },
+          stair: {
+            placement: { origin: { x: 0, y: 0 }, rotation: 0 },
+            layout: {
+              width: 702,
+              legs: [{ length: 1535 }, { length: 2644 }],
+              turns: [{ direction: "left", mode: "winders", inner: { kind: "newel", size: 90 } }],
+            },
+            walkline: { mode: "dtu" },
+            stepping: {
+              riserCount: "auto",
+              targetRise: 175,
+              targetGoing: "auto",
+              firstRiseOffset: 0,
+            },
+            balancing: {
+              method: "M1",
+              variant: "cubic",
+              windersPerSide: "auto",
+              targetCollet: 100,
+            },
+            treads: { thickness: 30, nosing: 0, risers: "full", riserThickness: 20 },
+            structure: { kind: "none", params: {} },
+            nosingOverrides: [],
+          },
+          compliance: {
+            contexts: ["bois_dtu", "logement_interieur"],
+            profile: "strict",
+            overrides: [],
+          },
+        }),
+      ),
+    );
+    const { m, r } = housed(project);
+    const le2 = r.stringers.find((s) => s.part.mark === "LE2")!;
+    const tread4 = (s: HousedStringer): boolean =>
+      s.development.housings.some((h) => h.tread === 4);
+    // L'arête de la marche 4 sur la face de LE2 mesure 0,43 mm (< `REST_MIN`) : pas portée.
+    expect(carriedTreads(le2, m.stepping.treads)).toContain(4);
+    expect(carriedTreads(le2, m.stepping.treads, 1)).not.toContain(4);
+    expect(tread4(le2)).toBe(false);
+    expect(
+      r.stringers
+        .filter(tread4)
+        .map((s) => s.part.mark)
+        .sort(),
+    ).toEqual(["LE1", "LI1"]);
+  });
+
   it("contour fermé, simple, d'aire > 0 ; mortaises dans le contour ; une mortaise par marche portée", () => {
     fc.assert(
       fc.property(housedArb, (project) => {
@@ -469,10 +538,18 @@ describe("wood-housed — propriétés des développés", () => {
           expect(area(o)).toBeGreaterThan(0);
           expect(signedArea(s.part.flat!.outline.outer)).toBeGreaterThan(0);
           expect(housingsInside(s.development, 1e-3)).toBe(true);
-          const withTread = s.development.housings.filter((h) => h.tread !== undefined);
-          const carried = carriedTreads(s, m.stepping.treads);
-          expect(withTread.map((h) => h.tread).sort((a, b) => a! - b!)).toEqual(carried);
-          expect(withTread.length).toBe(carried.length);
+          const withTread = s.development.housings
+            .filter((h) => h.tread !== undefined)
+            .map((h) => h.tread!);
+          // Une marche qui ne touche la face que sur un éclat (≤ 1 mm, `REST_MIN` du plugin, ex.
+          // nez d'un balancé qui rejoint le mur à 0,43 mm de l'angle) peut être portée ou non :
+          // seules les marches posées franchement doivent l'être, et seules celles qui touchent
+          // la face peuvent l'être.
+          const sure = carriedTreads(s, m.stepping.treads, 1);
+          const maybe = new Set(carriedTreads(s, m.stepping.treads));
+          expect(new Set(withTread).size).toBe(withTread.length);
+          for (const n of sure) expect(withTread).toContain(n);
+          for (const n of withTread) expect(maybe.has(n)).toBe(true);
         }
         // Paliers : ligne des nez de niveau (profil des garde-corps).
         expect(landingPitchGap(m.stepping, r.stringers)).toBeLessThan(1e-6);
