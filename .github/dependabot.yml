@@ -30,6 +30,10 @@ updates:
       # sera évalué à part, hors Dependabot.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # fast-check 5 est entièrement asynchrone (assert/sample renvoient des
+      # Promise) : migration des tests property-based à faire à part.
+      - dependency-name: fast-check
+        update-types: ["version-update:semver-major"]
     # Le premier groupe qui correspond l'emporte : l'ordre compte.
     groups:
       react:
