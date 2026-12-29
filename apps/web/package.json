@@ -20,11 +20,11 @@
     "@fontsource/barlow-condensed": "^5.3.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.96.0",
     "react": "~19.3.1",
     "react-dom": "~19.3.1",
     "three": "^0.188.0",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
